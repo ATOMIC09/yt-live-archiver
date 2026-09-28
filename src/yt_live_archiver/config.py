@@ -39,7 +39,6 @@ from __future__ import annotations
 import os
 from dataclasses import dataclass, field
 
-
 # ---------------------------------------------------------------------------
 # Sub-configs
 # ---------------------------------------------------------------------------
@@ -86,6 +85,8 @@ class AppConfig:
     require_video: bool = True
     require_audio: bool = True
     decode_test: bool = True
+    decode_test_duration: int = 15
+    log_file: str = ""
     retries: int = 20
     fragment_retries: int = 20
     google_drive: GoogleDriveConfig = field(default_factory=GoogleDriveConfig)
@@ -217,6 +218,8 @@ def load_config() -> AppConfig:
         require_video=_env_bool("REQUIRE_VIDEO", True),
         require_audio=_env_bool("REQUIRE_AUDIO", True),
         decode_test=_env_bool("DECODE_TEST", True),
+        decode_test_duration=_env_int("DECODE_TEST_DURATION", 15),
+        log_file=_env("LOG_FILE", ""),
         retries=_env_int("RETRIES", 20),
         fragment_retries=_env_int("FRAGMENT_RETRIES", 20),
         google_drive=drive,

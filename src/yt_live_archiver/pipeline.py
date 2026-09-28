@@ -72,6 +72,7 @@ async def run_pipeline(
         require_video=config.require_video,
         require_audio=config.require_audio,
         run_decode_test=config.decode_test,
+        decode_test_duration=float(config.decode_test_duration),
         minimum_duration_seconds=config.min_duration,
     )
     verifier = MediaVerifier(verif_cfg)
@@ -251,9 +252,11 @@ def read_title_from_file(path: Path) -> str | None:
             ],
             capture_output=True,
             text=True,
+            encoding="utf-8",
+            errors="replace",
             timeout=30,
         )
-        if result.returncode == 0:
+        if result.returncode == 0 and result.stdout:
             info = json.loads(result.stdout)
             return info.get("format", {}).get("tags", {}).get("title")
     except Exception:

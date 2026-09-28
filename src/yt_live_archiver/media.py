@@ -31,6 +31,7 @@ class VerificationConfig:
     require_video: bool = True
     require_audio: bool = True
     run_decode_test: bool = True
+    decode_test_duration: float = 15.0  # Seconds to decode (0 or negative = full file)
     minimum_duration_seconds: float = 30.0
 
 
@@ -128,7 +129,12 @@ class MediaVerifier:
         log.debug("file_checks_passed", size=size)
 
         # --- Stage 2: ffprobe ---
-        metadata = self._run_ffprobe(path, result, log)
+        try:
+            metadata = self._run_ffprobe(path, result, log)
+        except Exception as exc:
+            result.add_error(f"Unexpected error running ffprobe: {exc}")
+            return result
+
         if metadata is None:
             return result  # errors already recorded
 
@@ -191,6 +197,8 @@ class MediaVerifier:
                 cmd,
                 capture_output=True,
                 text=True,
+                encoding="utf-8",
+                errors="replace",
                 timeout=120,
             )
         except subprocess.TimeoutExpired:
@@ -210,7 +218,7 @@ class MediaVerifier:
 
         try:
             info = json.loads(proc.stdout)
-        except json.JSONDecodeError as exc:
+        except (json.JSONDecodeError, TypeError) as exc:
             result.add_error(f"Failed to parse ffprobe JSON: {exc}")
             return None
 
@@ -227,6 +235,28 @@ class MediaVerifier:
             duration = float(fmt.get("duration", 0) or 0)
         except (TypeError, ValueError):
             pass
+
+        # Fallback: check stream duration or DURATION tag if container format
+        # duration is missing (common with live MKV recordings)
+        if duration <= 0.0:
+            for s in streams:
+                try:
+                    s_dur = float(s.get("duration", 0) or 0)
+                    if s_dur > duration:
+                        duration = s_dur
+                except (TypeError, ValueError):
+                    pass
+                dur_tag = s.get("tags", {}).get("DURATION") or s.get("tags", {}).get("duration")
+                if dur_tag and isinstance(dur_tag, str):
+                    parts = dur_tag.split(":")
+                    if len(parts) == 3:
+                        try:
+                            h, m, sec = float(parts[0]), float(parts[1]), float(parts[2])
+                            tag_dur = h * 3600 + m * 60 + sec
+                            if tag_dur > duration:
+                                duration = tag_dur
+                        except (TypeError, ValueError):
+                            pass
 
         container = fmt.get("format_name", "")
 
@@ -269,8 +299,7 @@ class MediaVerifier:
             raw_ffprobe=info,
         )
 
-    @staticmethod
-    def _run_decode_test(path: Path, log) -> tuple[bool, str]:
+    def _run_decode_test(self, path: Path, log) -> tuple[bool, str]:
         """Run FFmpeg null decode test.
 
         Returns (passed, error_message).
@@ -278,20 +307,28 @@ class MediaVerifier:
         cmd = [
             "ffmpeg",
             "-v", "error",
+        ]
+        if self.config.decode_test_duration > 0:
+            cmd.extend(["-t", str(int(self.config.decode_test_duration))])
+        cmd.extend([
             "-i", str(path),
             "-f", "null",
             "-",
-        ]
+        ])
+
+        timeout_sec = 120 if self.config.decode_test_duration > 0 else 600
 
         try:
             proc = subprocess.run(
                 cmd,
                 capture_output=True,
                 text=True,
-                timeout=300,
+                encoding="utf-8",
+                errors="replace",
+                timeout=timeout_sec,
             )
         except subprocess.TimeoutExpired:
-            return False, "FFmpeg decode test timed out after 300 seconds"
+            return False, f"FFmpeg decode test timed out after {timeout_sec} seconds"
         except FileNotFoundError:
             return False, "ffmpeg not found in PATH"
         except Exception as exc:

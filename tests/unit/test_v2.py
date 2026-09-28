@@ -4,17 +4,16 @@ Unit tests for v2 config, models, utils, and monitor deduplication.
 
 from __future__ import annotations
 
-import os
-import pytest
 from pathlib import Path
 from unittest.mock import patch
+
+import pytest
 
 from yt_live_archiver.config import (
     AppConfig,
     ChannelConfig,
     ConfigError,
     GoogleDriveConfig,
-    WebhookConfig,
     load_config,
     parse_channels,
 )
@@ -25,7 +24,6 @@ from yt_live_archiver.utils import (
     format_duration,
     sanitize_filename,
 )
-
 
 # ---------------------------------------------------------------------------
 # parse_channels
@@ -199,7 +197,7 @@ def test_monitor_seen_ids_dedup():
         channels = [ChannelConfig(id="ch", name="Ch", url="https://youtube.com/@ch/live")]
         poll_interval = 30
 
-    loop = MonitorLoop(FakeConfig(), seen_ids)
+    _ = MonitorLoop(FakeConfig(), seen_ids)
 
     # Manually simulate what _check_channel does
     video_id = "test123"
@@ -207,9 +205,10 @@ def test_monitor_seen_ids_dedup():
     import asyncio
 
     async def simulate():
-        from yt_live_archiver.monitor import LiveStreamInfo
-        from yt_live_archiver.models import RecordingInfo
         from datetime import UTC, datetime
+
+        from yt_live_archiver.models import RecordingInfo
+        from yt_live_archiver.monitor import LiveStreamInfo
 
         live = LiveStreamInfo(video_id=video_id, title="Test", url="https://youtube.com/watch?v=test123")
 
@@ -244,7 +243,8 @@ def test_monitor_seen_ids_dedup():
 def test_monitor_active_channel_skips_poll():
     """Active channel in _active_channels is not checked."""
     import asyncio
-    from yt_live_archiver.monitor import MonitorLoop, ChannelMonitor
+
+    from yt_live_archiver.monitor import ChannelMonitor, MonitorLoop
 
     ch = ChannelConfig(id="busy_channel", name="Busy", url="https://youtube.com/@busy/live")
 
@@ -272,8 +272,8 @@ def test_monitor_active_channel_skips_poll():
 
 
 def test_merge_or_pick_single_file(tmp_path):
-    from yt_live_archiver.recorder import Recorder
     from yt_live_archiver.logging_config import get_logger
+    from yt_live_archiver.recorder import Recorder
 
     single = tmp_path / "recording.mkv"
     single.write_bytes(b"content")
@@ -286,8 +286,8 @@ def test_merge_or_pick_single_file(tmp_path):
 
 
 def test_merge_or_pick_muxes_separate_tracks(tmp_path, monkeypatch):
-    from yt_live_archiver.recorder import Recorder
     from yt_live_archiver.logging_config import get_logger
+    from yt_live_archiver.recorder import Recorder
 
     video = tmp_path / "recording.f137.mkv"
     audio = tmp_path / "recording.f140.mkv"
@@ -311,7 +311,7 @@ def test_merge_or_pick_muxes_separate_tracks(tmp_path, monkeypatch):
     merged = tmp_path / "merged.mkv"
     merged.write_bytes(b"merged_content")
 
-    def fake_mux(w_dir, v, a, all_f, l):
+    def fake_mux(w_dir, v, a, all_f, log_param):
         return merged
 
     monkeypatch.setattr(Recorder, "_mux_tracks", staticmethod(fake_mux))
@@ -321,8 +321,8 @@ def test_merge_or_pick_muxes_separate_tracks(tmp_path, monkeypatch):
 
 
 def test_merge_or_pick_picks_complete_file(tmp_path, monkeypatch):
-    from yt_live_archiver.recorder import Recorder
     from yt_live_archiver.logging_config import get_logger
+    from yt_live_archiver.recorder import Recorder
 
     complete = tmp_path / "recording.mkv"
     junk = tmp_path / "recording.part"
@@ -360,6 +360,7 @@ def test_load_config_aliases_and_auto_enable(monkeypatch):
 
 def test_drive_upload_create_parameters(tmp_path, monkeypatch):
     from unittest.mock import MagicMock
+
     from yt_live_archiver.drive import DriveClient
 
     test_file = tmp_path / "test.mkv"
@@ -429,6 +430,7 @@ def test_recorder_build_command_retries():
 
 def test_structured_formatter_clean_output():
     import logging
+
     from yt_live_archiver.logging_config import _StructuredFormatter
 
     formatter = _StructuredFormatter()
@@ -451,5 +453,92 @@ def test_structured_formatter_clean_output():
     assert "video_id=abc123" in formatted
     # Must start with bracketed timestamp e.g. [2026-
     assert formatted.startswith("[20")
+
+
+def test_recorder_merge_or_pick_separate_tracks(tmp_path):
+    from yt_live_archiver.recorder import Recorder
+    cfg = AppConfig(channels=[])
+    rec = Recorder(cfg)
+
+    v_file = tmp_path / "video.mkv"
+    a_file = tmp_path / "audio.mkv"
+    v_file.write_bytes(b"v" * 100)
+    a_file.write_bytes(b"a" * 50)
+
+    def fake_probe(p):
+        if p == v_file:
+            return (True, False)
+        return (False, True)
+
+    with patch.object(rec, "_probe_streams", side_effect=fake_probe), \
+         patch.object(rec, "_mux_tracks", return_value=tmp_path / "merged.mkv") as mock_mux:
+        picked = rec._merge_or_pick(tmp_path, [v_file, a_file], rec._log)
+        assert picked == tmp_path / "merged.mkv"
+        mock_mux.assert_called_once()
+
+
+def test_media_parse_ffprobe_fallback_duration():
+    from yt_live_archiver.media import MediaVerifier, VerificationConfig
+    v = MediaVerifier(VerificationConfig())
+
+    # Case 1: format duration missing, stream duration present
+    raw_info = {
+        "format": {"format_name": "matroska"},
+        "streams": [
+            {"codec_type": "video", "codec_name": "h264", "duration": "123.45"},
+            {"codec_type": "audio", "codec_name": "aac", "duration": "123.40"},
+        ],
+    }
+    meta = v._parse_ffprobe_output(raw_info)
+    assert meta.duration_seconds == 123.45
+
+    # Case 2: format duration missing, DURATION tag present (HH:MM:SS format)
+    raw_info_tag = {
+        "format": {"format_name": "matroska"},
+        "streams": [
+            {
+                "codec_type": "video",
+                "codec_name": "h264",
+                "tags": {"DURATION": "01:25:29.000000000"},
+            },
+            {"codec_type": "audio", "codec_name": "aac"},
+        ],
+    }
+    meta_tag = v._parse_ffprobe_output(raw_info_tag)
+    assert round(meta_tag.duration_seconds, 1) == 5129.0
+
+
+def test_media_decode_test_duration_flag():
+    from yt_live_archiver.media import MediaVerifier, VerificationConfig
+    v = MediaVerifier(VerificationConfig(run_decode_test=True, decode_test_duration=15))
+
+    with patch("subprocess.run") as mock_run:
+        mock_run.return_value.returncode = 0
+        mock_run.return_value.stderr = ""
+        v._run_decode_test(Path("/tmp/test.mkv"), v._log)
+        call_args = mock_run.call_args[0][0]
+        assert "-t" in call_args
+        assert call_args[call_args.index("-t") + 1] == "15"
+
+
+def test_setup_logging_file_handler(tmp_path):
+    import logging
+
+    from yt_live_archiver.logging_config import setup_logging
+    log_path = tmp_path / "test.log"
+    setup_logging(level="DEBUG", log_file=str(log_path))
+
+    root = logging.getLogger()
+    assert any(isinstance(h, logging.handlers.RotatingFileHandler) for h in root.handlers)
+
+    logging.getLogger("test").info("test_message_123")
+    # Flush handlers
+    for h in root.handlers:
+        h.flush()
+
+    assert log_path.exists()
+    content = log_path.read_text(encoding="utf-8")
+    assert "test_message_123" in content
+
 
 

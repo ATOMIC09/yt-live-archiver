@@ -8,7 +8,10 @@ Format: ISO-8601 timestamp  LEVEL  logger_name  message  [key=value ...]
 from __future__ import annotations
 
 import logging
+import os
 import sys
+from logging.handlers import RotatingFileHandler
+from pathlib import Path
 
 # ---------------------------------------------------------------------------
 # Formatter
@@ -55,19 +58,37 @@ class _StructuredFormatter(logging.Formatter):
 # ---------------------------------------------------------------------------
 
 
-def setup_logging(level: str = "INFO") -> None:
-    """Configure root logging to stdout with the structured formatter."""
+def setup_logging(level: str = "INFO", log_file: str | Path | None = None) -> None:
+    """Configure root logging to stdout and optionally a log file with the structured formatter."""
     numeric_level = getattr(logging, level.upper(), logging.INFO)
 
-    handler = logging.StreamHandler(sys.stdout)
-    handler.setLevel(numeric_level)
-    handler.setFormatter(_StructuredFormatter())
-    handler.addFilter(_ContextFilter())
+    stdout_handler = logging.StreamHandler(sys.stdout)
+    stdout_handler.setLevel(numeric_level)
+    stdout_handler.setFormatter(_StructuredFormatter())
+    stdout_handler.addFilter(_ContextFilter())
 
     root = logging.getLogger()
     root.setLevel(numeric_level)
     root.handlers.clear()
-    root.addHandler(handler)
+    root.addHandler(stdout_handler)
+
+    target_log_file = log_file or os.environ.get("LOG_FILE", "")
+    if target_log_file:
+        try:
+            log_path = Path(target_log_file)
+            log_path.parent.mkdir(parents=True, exist_ok=True)
+            file_handler = RotatingFileHandler(
+                log_path,
+                maxBytes=10 * 1024 * 1024,
+                backupCount=5,
+                encoding="utf-8",
+            )
+            file_handler.setLevel(numeric_level)
+            file_handler.setFormatter(_StructuredFormatter())
+            file_handler.addFilter(_ContextFilter())
+            root.addHandler(file_handler)
+        except Exception as exc:
+            logging.warning(f"Failed to initialize log file {target_log_file}: {exc}")
 
     # Suppress noisy third-party loggers
     for name in (

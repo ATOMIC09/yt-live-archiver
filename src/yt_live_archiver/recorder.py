@@ -106,6 +106,8 @@ class Recorder:
                 stdout=subprocess.PIPE,
                 stderr=subprocess.PIPE,
                 text=True,
+                encoding="utf-8",
+                errors="replace",
                 bufsize=1,
             )
 
@@ -221,6 +223,8 @@ class Recorder:
                 ],
                 capture_output=True,
                 text=True,
+                encoding="utf-8",
+                errors="replace",
                 timeout=30,
             )
             if proc.returncode != 0:
@@ -256,7 +260,14 @@ class Recorder:
             str(merged_path),
         ]
         try:
-            result = subprocess.run(cmd, capture_output=True, text=True, timeout=3600)
+            result = subprocess.run(
+                cmd,
+                capture_output=True,
+                text=True,
+                encoding="utf-8",
+                errors="replace",
+                timeout=3600,
+            )
             if result.returncode == 0 and merged_path.exists() and merged_path.stat().st_size > 0:
                 # Clean up source files
                 for p in all_files:
@@ -370,7 +381,12 @@ class Recorder:
             ]
 
             result = subprocess.run(
-                cmd, capture_output=True, text=True, timeout=3600
+                cmd,
+                capture_output=True,
+                text=True,
+                encoding="utf-8",
+                errors="replace",
+                timeout=3600,
             )
 
             if result.returncode == 0 and merged_path.exists() and merged_path.stat().st_size > 0:

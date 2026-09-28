@@ -35,6 +35,7 @@ class ChannelMonitor:
     def __init__(self, channel: ChannelConfig) -> None:
         self.channel = channel
         self._log = get_logger(__name__, channel=channel.id)
+        self._logged_not_live = False
 
     def check_live(self) -> LiveStreamInfo | None:
         """Return LiveStreamInfo if the channel is live, else None."""
@@ -49,7 +50,14 @@ class ChannelMonitor:
         ]
 
         try:
-            result = subprocess.run(cmd, capture_output=True, text=True, timeout=60)
+            result = subprocess.run(
+                cmd,
+                capture_output=True,
+                text=True,
+                encoding="utf-8",
+                errors="replace",
+                timeout=60,
+            )
         except subprocess.TimeoutExpired:
             self._log.warning("yt_dlp_check_timeout")
             return None
@@ -61,7 +69,9 @@ class ChannelMonitor:
             return None
 
         if result.returncode != 0:
-            self._log.debug("channel_not_live", returncode=result.returncode)
+            if not self._logged_not_live:
+                self._log.debug("channel_not_live", returncode=result.returncode)
+                self._logged_not_live = True
             return None
 
         stdout = result.stdout.strip()
@@ -71,14 +81,18 @@ class ChannelMonitor:
         # yt-dlp may emit multiple JSON objects; take the first
         try:
             info = json.loads(stdout.splitlines()[0])
-        except json.JSONDecodeError as exc:
+        except (json.JSONDecodeError, TypeError) as exc:
             self._log.warning("yt_dlp_json_parse_error", error=str(exc))
             return None
 
         is_live = info.get("is_live") or info.get("live_status") == "is_live"
         if not is_live:
-            self._log.debug("not_a_live_entry")
+            if not self._logged_not_live:
+                self._log.debug("not_a_live_entry")
+                self._logged_not_live = True
             return None
+
+        self._logged_not_live = False
 
         video_id = info.get("id", "")
         if not video_id:

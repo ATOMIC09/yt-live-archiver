@@ -214,7 +214,14 @@ def _check_executable(name: str) -> tuple[bool, str]:
     if path is None:
         return False, ""
     try:
-        result = subprocess.run([name, "--version"], capture_output=True, text=True, timeout=10)
+        result = subprocess.run(
+            [name, "--version"],
+            capture_output=True,
+            text=True,
+            encoding="utf-8",
+            errors="replace",
+            timeout=10,
+        )
         version = (result.stdout or result.stderr).strip().splitlines()[0]
         return True, version
     except Exception:
@@ -304,9 +311,14 @@ def main() -> None:
         default=os.environ.get("LOG_LEVEL", "INFO"),
         choices=["DEBUG", "INFO", "WARNING", "ERROR"],
     )
+    parser.add_argument(
+        "--log-file",
+        default=os.environ.get("LOG_FILE", ""),
+        help="Path to persistent log file",
+    )
     args = parser.parse_args()
 
-    setup_logging(args.log_level)
+    setup_logging(args.log_level, log_file=args.log_file)
 
     if args.version:
         print(f"yt-live-archiver {__version__}")
